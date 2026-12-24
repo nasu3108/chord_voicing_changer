@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react';
-import { QUALITIES, bassPc, formatChord, parseChord, sameChord } from '../core/chord/qualities';
+import { useEffect, useRef, useState } from 'react';
+import { bassPc, formatChord, sameChord } from '../core/chord/qualities';
 import type { PlanItem } from '../core/engine';
 import { noteName, pcName, type Spelling } from '../core/noteName';
-import type { Segment, Voicing } from '../core/types';
+import type { ChordName, Voicing } from '../core/types';
 import { formatFrets } from '../core/voicing/basicShapes';
 import { fingeringOf, moveCost } from '../core/voicing/cost';
 import { placeLabel } from '../core/voicing/pick';
+import { ChordEditor } from './ChordEditor';
 import { Diagram } from './Diagram';
 import type { Action, Project } from './state';
 
@@ -56,40 +57,6 @@ function Card({ v, item, before, spelling, project, onPick, onPlay }: {
   );
 }
 
-function ChordEditor({ seg, spelling, dispatch }: { seg: Segment; spelling: Spelling; dispatch: (a: Action) => void }) {
-  const [text, setText] = useState(formatChord(seg.chosen, spelling));
-  const [error, setError] = useState(false);
-  useEffect(() => { setText(seg.chosen ? formatChord(seg.chosen, spelling) : ''); setError(false); }, [seg.id, seg.chosen, spelling]);
-  const submit = () => {
-    if (!text.trim()) { if (seg.chosen) dispatch({ type: 'rename', id: seg.id, chord: null }); return; }
-    const chord = parseChord(text);
-    setError(!chord);
-    if (chord && !sameChord(chord, seg.chosen)) dispatch({ type: 'rename', id: seg.id, chord });
-  };
-  return (
-    <div className="editor">
-      <form onSubmit={(e) => { e.preventDefault(); submit(); }}>
-        <label>コード名
-          <input value={text} onChange={(e) => setText(e.target.value)} list="qualities" autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="例: F#m7b5、G/B" aria-invalid={error} />
-        </label>
-        <button type="submit">変更</button>
-      </form>
-      <datalist id="qualities">{QUALITIES.map((q) => <option key={q.id} value={`${pcName(seg.chosen?.root ?? 0, spelling)}${q.symbol}`} />)}</datalist>
-      {error && <p className="error" role="alert">読み取れないコード名です。「Am7」「F#m7b5」「G/B」のように書いてください。</p>}
-      {seg.candidates.length > 0 && (
-        <div className="guesses">
-          <span>解析の候補:</span>
-          {seg.candidates.map((c) => (
-            <button type="button" key={formatChord(c)} aria-pressed={sameChord(c, seg.chosen)} onClick={() => { if (!sameChord(c, seg.chosen)) dispatch({ type: 'rename', id: seg.id, chord: c }); }}>
-              {formatChord(c, spelling)}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function SegmentTools({ project, index, dispatch }: { project: Project; index: number; dispatch: (a: Action) => void }) {
   const seg = project.segments[index];
   const { ppq } = project.song;
@@ -118,9 +85,23 @@ function SegmentTools({ project, index, dispatch }: { project: Project; index: n
 
 export function Detail({ project, index, plan, spelling, dispatch, audition }: Props) {
   const [more, setMore] = useState(false);
+  const [editing, setEditing] = useState(false);
   const seg = project.segments[index];
+  const item = seg && plan.get(seg.id);
+  // コードを変えたら、おすすめの計算が終わったところで新しい形を鳴らす
+  const waiting = useRef<string | null>(null);
+  useEffect(() => {
+    if (!item || waiting.current === null) return;
+    if (waiting.current === item.id && item.voicing) audition(item.voicing.notes);
+    waiting.current = null;
+  }, [item]);
   if (!seg) return null;
-  const item = plan.get(seg.id);
+  const rename = (chord: ChordName | null) => {
+    waiting.current = seg.id;
+    dispatch({ type: 'rename', id: seg.id, chord });
+  };
+  const original = seg.candidates[0];
+  const open = editing || !seg.chosen;
   const prev = index > 0 ? plan.get(project.segments[index - 1].id)?.voicing ?? null : null;
   const cards = (list: Voicing[]) => list.map((v) => (
     <Card
@@ -136,13 +117,16 @@ export function Detail({ project, index, plan, spelling, dispatch, audition }: P
     <section className="panel detail" aria-label="選んだコード">
       <div className="detail-head">
         <h2>{formatChord(seg.chosen, spelling)}</h2>
+        <button type="button" aria-expanded={open} disabled={!seg.chosen} onClick={() => setEditing(!editing)}>{open ? '▾' : '▸'} コードを変える</button>
+        {original && seg.chosen && !sameChord(original, seg.chosen) && <span className="muted">元のコード: {formatChord(original, spelling)}</span>}
         <p className="muted">
           元の音: {[...new Set(seg.sourceNotes.map((n) => n.midi))].sort((a, b) => a - b).map((n) => noteName(n, spelling)).join(' ')}
           <button type="button" className="link" onClick={() => audition([...new Set(seg.sourceNotes.map((n) => n.midi))])}>▶ 鳴らす</button>
         </p>
         {item?.pinned && <button type="button" onClick={() => dispatch({ type: 'pin', id: seg.id, pin: null })}>固定を外しておすすめに戻す</button>}
       </div>
-      {!seg.chosen && <p className="callout">⚠ コード名を判断できませんでした。下の「コード名と区間を直す」で選ぶと、押さえ方が出ます。このままでは、この区間は無音になります。</p>}
+      {!seg.chosen && <p className="callout">⚠ コード名を判断できませんでした。コードを選ぶと、押さえ方が出ます。このままでは、この区間は無音になります。</p>}
+      {open && <ChordEditor seg={seg} spelling={spelling} onChange={rename} />}
       {item?.pinLost && <p className="callout">⚠ 固定した形は今の設定では使えないため、おすすめの形を使っています。</p>}
       {item?.bassIgnored && item.voicing && seg.chosen && <p className="callout">この奏法ではルートの音を弾くため、分数コードのベース音 {pcName(bassPc(seg.chosen), spelling)} は使いません。</p>}
       {seg.chosen && item && !item.voicing && <p className="callout">⚠ 今の設定では、このコードを押さえられる形がありません。音の数の上限や、低い音の扱いを変えてください。</p>}
@@ -160,9 +144,8 @@ export function Detail({ project, index, plan, spelling, dispatch, audition }: P
           )}
         </>
       )}
-      <details className="fix" open={!seg.chosen || undefined}>
-        <summary>コード名と区間を直す</summary>
-        <ChordEditor seg={seg} spelling={spelling} dispatch={dispatch} />
+      <details className="fix">
+        <summary>区間を直す(分ける・つなげる・始まりを動かす)</summary>
         <SegmentTools project={project} index={index} dispatch={dispatch} />
       </details>
     </section>

@@ -143,9 +143,17 @@ button:disabled { opacity: .45; cursor: default; }
 
 summary { cursor: pointer; font-weight: 600; min-height: 28px; }
 .fix { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
-.editor, .segment-tools { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin-top: 8px; }
-.editor form, .tool, .guesses { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.editor input { width: 9em; margin-left: 6px; }
+.chord-editor { display: grid; gap: 8px; margin: 10px 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.chord-editor p { margin: 0; }
+.pick { display: grid; grid-template-columns: 6em 1fr; align-items: center; gap: 4px 10px; }
+.pick > span:first-child, .guesses > span { font-size: .82rem; color: var(--ink-2); }
+.pick-buttons { display: flex; flex-wrap: wrap; gap: 4px; }
+.pick-buttons button { min-width: 3em; padding: 4px 9px; }
+.pick-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
+.pick-row select { margin-left: 6px; }
+.segment-tools { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin-top: 8px; }
+.pick-row form, .tool, .guesses { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pick-row input { width: 9em; margin-left: 6px; }
 fieldset { border: 0; border-top: 1px solid var(--line); margin: 10px 0 0; padding: 8px 0 0; }
 legend { font-weight: 600; padding-right: 10px; }
 .save-row { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin-top: 14px; }
@@ -156,6 +164,7 @@ footer ol { padding-left: 1.4em; margin: 6px 0; } footer dt { font-weight: 600; 
 footer pre { white-space: pre-wrap; font-size: .76rem; overflow-wrap: anywhere; }
 
 @media (max-width: 640px) {
+  .pick { grid-template-columns: 1fr; }
   .app { padding: 10px 10px 50px; }
   .top-actions { margin-left: 0; }
   .panel { padding: 10px; }

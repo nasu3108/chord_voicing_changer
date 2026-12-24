@@ -100,12 +100,23 @@ async function desktop() {
   await page.getByText('✓ 固定中').waitFor();
   assert.equal((await frets(page))[0], wanted);
 
-  // コード名を直す、分ける、元に戻す
+  // コードをボタンと文字で変える、分ける、元に戻す
   await chip(5).click();
-  await page.getByText('コード名と区間を直す').first().click();
+  await page.getByRole('button', { name: 'コードを変える' }).click();
+  const nameIs = (text) => page.waitForFunction((t) => document.querySelectorAll('.chip-name')[5].textContent === t, text);
+  await button(page, 'ルート', 'A').click();
+  await nameIs('Am');
+  await button(page, '6th・7th', 'm7').click();
+  await nameIs('Am7');
+  await page.getByLabel('ベース音').selectOption({ label: 'G(Am7/G)' });
+  await nameIs('Am7/G');
+  await page.getByText('元のコード: Em').waitFor();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${out}/5-chord.png`, fullPage: true });
   await page.getByLabel('コード名', { exact: true }).fill('Em9');
   await page.getByRole('button', { name: '変更' }).click();
-  await page.waitForFunction(() => document.querySelectorAll('.chip-name')[5].textContent === 'Em9');
+  await nameIs('Em9');
+  await page.getByText('区間を直す(').click();
   await page.getByRole('button', { name: '2 つに分ける' }).click();
   assert.equal((await names(page)).length, 10);
   await page.getByRole('button', { name: '元に戻す' }).click();
@@ -165,6 +176,7 @@ async function phone(colorScheme) {
   await button(page, '奏法', 'パワーコード').tap();
   await page.locator('.band.power').waitFor();
   await page.waitForTimeout(200);
+  await page.getByRole('button', { name: 'コードを変える' }).tap();
   assert.ok(await noSideScroll(page), '横にはみ出している');
   await page.screenshot({ path: `${out}/3-phone-${colorScheme}.png`, fullPage: true });
   assert.deepEqual(problems, []);

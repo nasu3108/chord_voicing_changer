@@ -4,6 +4,8 @@ import { pluck } from '../src/audio/string';
 import { parseChord } from '../src/core/chord/qualities';
 import { SAMPLES, sampleSong } from '../src/core/samples';
 import { decode, encode } from '../src/storage/project';
+import { QUALITIES } from '../src/core/chord/qualities';
+import { QUALITY_GROUPS } from '../src/ui/ChordEditor';
 import { LICENSES } from '../src/ui/licenses';
 import { INITIAL, reducer, type Action, type State } from '../src/ui/state';
 
@@ -81,4 +83,8 @@ it('配布物に入るライブラリのライセンスが、すべて載って�
   Object.keys(read('package.json').dependencies).forEach(visit);
   expect(LICENSES.map((l) => l.name).sort()).toEqual([...need].sort());
   for (const l of LICENSES) expect(l.text).toMatch(/copyright/i);
+});
+
+it('コードを変えるボタンに、登録したすべての種類がある', () => {
+  expect(QUALITY_GROUPS.flatMap(([, ids]) => ids).sort()).toEqual(QUALITIES.map((q) => q.id).sort());
 });

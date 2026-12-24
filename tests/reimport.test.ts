@@ -70,6 +70,15 @@ describe('ほかの MIDI', () => {
     const kept = load(song, { type: 'pinSource' });
     expect(pitches(kept)).toEqual(p.segments.map((x) => x.sourceNotes.map((n) => n.midi).join(' ')));
   });
+  it('別のコードに変えた区間は、元の音に戻さない', () => {
+    const song = exported(load(sampleSong(SAMPLES[2])));
+    const p = load(song);
+    const changed = load(song, { type: 'restore', project: p }, { type: 'rename', id: p.segments[0].id, chord: { root: 0, quality: 'maj7' } }, { type: 'pinSource' });
+    expect(changed.pins[p.segments[0].id]).toBeUndefined();
+    expect(planOf(changed)[0].voicing!.notes.some((n) => n % 12 === 11)).toBe(true);
+    // 変えた結果を保存して読み直しても、変えたあとの形が残る
+    expect(pitches(load(exported(changed)))).toEqual(pitches(changed));
+  });
   it('押さえられない並びや、範囲外の音を含む並びは当てはめない', () => {
     expect(formatFrets(matchVoicing(at([48, 52, 55, 60, 64]), chord, s)!.voicing.frets)).toBe('x32010');
     expect(matchVoicing(at([60, 61, 62, 63]), chord, s)).toBeNull();
