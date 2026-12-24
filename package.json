@@ -9,7 +9,8 @@
     "test": "vitest run",
     "build": "tsc --noEmit && vite build",
     "build:single": "tsc --noEmit && vite build --mode single",
-    "samples": "vite-node scripts/makeSamples.ts"
+    "samples": "vite-node scripts/makeSamples.ts",
+    "docs": "vite-node scripts/makeDocs.ts"
   },
   "dependencies": {
     "midi-file": "^1.2.4",
