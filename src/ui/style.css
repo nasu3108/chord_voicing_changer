@@ -60,6 +60,7 @@ button:disabled { opacity: .45; cursor: default; }
 
 .tracks { display: flex; flex-wrap: wrap; gap: 4px 16px; padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--line); }
 .tracks > span { color: var(--ink-2); }
+.pin-row { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 10px; color: var(--ink-2); }
 .bar-row, .fields { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: end; }
 .fields { align-items: start; }
 .field { display: grid; gap: 2px; }

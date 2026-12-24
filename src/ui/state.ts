@@ -7,8 +7,11 @@ import {
 import { DEFAULT_OUTPUT, type OutputSettings } from '../core/convert';
 import type { Pin, Pins } from '../core/engine';
 import { defaultTrackIds } from '../core/midi/read';
+import { analyzeOurs, isOurs, outputFor, undoShift } from '../core/reimport';
 import { applyStyle, clearStyle, resizeStyle, styleAt } from '../core/style/ranges';
+import { formatFrets } from '../core/voicing/basicShapes';
 import type { Spelling } from '../core/noteName';
+import { matchVoicing, type Match } from '../core/voicing/match';
 
 /** 保存と「元に戻す」の単位 */
 export interface Project {
@@ -48,6 +51,8 @@ export type Action =
   | { type: 'style'; patch: Partial<Pick<StyleRange, 'technique' | 'guitar'>> }
   | { type: 'clearStyle'; index: number }
   | { type: 'resizeStyle'; index: number; start: number; end: number }
+  | { type: 'pinSource' }
+  | { type: 'unpinAll' }
   | { type: 'pin'; id: string; pin: Pin | null }
   | { type: 'rename'; id: string; chord: ChordName | null }
   | { type: 'split'; id: string; at: number }
@@ -57,19 +62,63 @@ export type Action =
 
 const HISTORY = 50;
 
-export function newProject(song: Song, base?: Project | null): Project {
+/** 使うトラックが、このツールで書き出したものだけか */
+const usesOurs = (p: Pick<Project, 'song' | 'trackIds'>) =>
+  p.trackIds.length > 0 && p.trackIds.every((id) => p.song.tracks.some((t) => t.id === id && isOurs(t)));
+const analyzeProject = (p: Pick<Project, 'song' | 'trackIds' | 'analysis'>) =>
+  (usesOurs(p) ? analyzeOurs : analyze)(p.song, p.trackIds, p.analysis);
+
+/** まだ固定していないコードのうち、元の音の並びのまま押さえられるもの */
+export function sourceMatches(p: Pick<Project, 'segments' | 'pins' | 'styleRanges' | 'voicing'>): { seg: Segment; match: Match }[] {
+  return p.segments.flatMap((seg) => {
+    const match = p.pins[seg.id] ? null : matchVoicing(seg.sourceNotes, seg.chosen, p.voicing);
+    const wanted = styleAt(p.styleRanges, seg.start)?.technique ?? 'chord';
+    // 奏法を選んである範囲では、その奏法の形だけを使う
+    return match && (wanted === 'chord' || wanted === match.voicing.technique) ? [{ seg, match }] : [];
+  });
+}
+
+/** 元の音の並びのまま押さえられるコードを、その形に固定する */
+function pinSource(p: Project): Project {
+  const found = new Map(sourceMatches(p).map((x) => [x.seg.id, x.match]));
+  if (!found.size) return p;
+  const pins = { ...p.pins };
+  let styleRanges = p.styleRanges;
+  const segments = p.segments.map((seg) => {
+    const m = found.get(seg.id);
+    if (!m) return seg;
+    const { technique, frets } = m.voicing;
+    pins[seg.id] = { frets: formatFrets(frets), technique, fromSource: true };
+    if (technique === 'chord') return seg;
+    styleRanges = applyStyle(styleRanges, seg.start, seg.end, { technique });
+    return seg.chosen ? seg : { ...seg, chosen: m.chord };
+  });
+  return { ...p, segments, pins, styleRanges };
+}
+
+export function newProject(input: Song, base?: Project | null): Project {
+  const { song, shift } = undoShift(input);
   const trackIds = defaultTrackIds(song);
   const analysis = base?.analysis ?? DEFAULT_SEGMENT_OPTIONS;
-  return {
-    song, trackIds, analysis, segments: analyze(song, trackIds, analysis), styleRanges: [], pins: {},
+  const segments = analyzeProject({ song, trackIds, analysis });
+  const project: Project = {
+    song, trackIds, analysis, segments, styleRanges: [], pins: {},
     voicing: base?.voicing ?? DEFAULT_VOICING_SETTINGS, output: base?.output ?? DEFAULT_OUTPUT, spelling: base?.spelling ?? 'auto',
   };
+  if (!usesOurs(project)) return project;
+  // 前に書き出した MIDI。押さえ方も、出力の高さや位置も、書き出したときのまま引き継ぐ
+  const { voicing } = project;
+  const lowNotePolicy = voicing.profile.lowNotePolicy === 'octaveUp' ? 'keepRoot' as const : voicing.profile.lowNotePolicy;
+  return pinSource({
+    ...project, output: outputFor(song, segments, project.output),
+    voicing: { ...voicing, profile: { ...voicing.profile, lowNotePolicy, octaveShift: shift } },
+  });
 }
 
 /** 手で直した区間と、形を固定した区間を残して解析し直す */
 function reanalyze(p: Project): Project {
   const keep = p.segments.filter((s) => s.edited || p.pins[s.id]);
-  return { ...p, segments: mergeAnalysis(analyze(p.song, p.trackIds, p.analysis), keep) };
+  return { ...p, segments: mergeAnalysis(analyzeProject(p), keep) };
 }
 const without = (pins: Pins, id: string): Pins => Object.fromEntries(Object.entries(pins).filter(([k]) => k !== id));
 
@@ -80,9 +129,16 @@ export function selectionSpan(p: Project, sel: State['selection']): { start: num
 
 function edit(p: Project, a: Action, s: State): Project {
   switch (a.type) {
-    case 'tracks': return reanalyze({ ...p, trackIds: a.ids });
+    case 'tracks': {
+      // 元の音から読み取った形は、トラックを変えたら読み直す
+      const pins = Object.fromEntries(Object.entries(p.pins).filter(([, pin]) => !pin.fromSource));
+      const next = reanalyze({ ...p, trackIds: a.ids, pins });
+      return usesOurs(next) ? pinSource(next) : next;
+    }
+    case 'pinSource': return pinSource(p);
+    case 'unpinAll': return { ...p, pins: {} };
     case 'analysis': return reanalyze({ ...p, analysis: { ...p.analysis, ...a.patch } });
-    case 'resetAnalysis': return { ...p, segments: analyze(p.song, p.trackIds, p.analysis), pins: {} };
+    case 'resetAnalysis': return { ...p, segments: analyzeProject(p), pins: {} };
     case 'voicing': return { ...p, voicing: { ...p.voicing, ...a.patch } };
     case 'profile': return { ...p, voicing: { ...p.voicing, profile: { ...p.voicing.profile, ...a.patch } } };
     case 'output': return { ...p, output: { ...p.output, ...a.patch } };
@@ -133,7 +189,11 @@ export function reducer(s: State, a: Action): State {
   switch (a.type) {
     case 'load': {
       const project = newProject(a.song, s.project);
-      return { ...INITIAL, project, notice: project.segments.length ? null : '解析に使えるコードが見つかりませんでした。トラックを選び直してください。' };
+      const kept = Object.keys(project.pins).length;
+      const rest = project.segments.length - kept;
+      const notice = !project.segments.length ? '解析に使えるコードが見つかりませんでした。トラックを選び直してください。'
+        : kept ? `このツールで保存した MIDI なので、${kept} 個のコードを保存したときの押さえ方のまま開きました。${rest ? `残りの ${rest} 個は、当てはまる形がないため、おすすめの形にしています。` : ''}` : null;
+      return { ...INITIAL, project, notice };
     }
     case 'restore': return { ...INITIAL, project: a.project, notice: a.notice ?? null };
     case 'close': return INITIAL;

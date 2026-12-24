@@ -1,4 +1,5 @@
 import { parseMidi, type MidiData } from 'midi-file';
+import { isOurs } from '../reimport';
 import type { KeySigEvent, Note, Song, TempoEvent, TimeSigEvent, Track } from '../types';
 
 /** 画面にそのまま出せる、日本語の理由を持つエラー */
@@ -110,10 +111,12 @@ export function readMidi(input: Uint8Array | ArrayBuffer, fileName = ''): Song {
   };
 }
 
-/** 解析に使うトラックの初期値。ドラムを除いた中で、同時に鳴る音が最も多いもの */
+/** 解析に使うトラックの初期値。このツールで書き出したトラックがあれば、それを使う。なければ、ドラムを除いた中で、同時に鳴る音が最も多いもの */
 export function defaultTrackIds(song: Song): string[] {
   const melodic = song.tracks.filter((t) => !t.isDrum);
   if (!melodic.length) return [];
+  const ours = melodic.find(isOurs);
+  if (ours) return [ours.id];
   const score = (t: Track) => {
     const starts = new Map<number, number>();
     const step = Math.max(1, Math.round(song.ppq / 8));

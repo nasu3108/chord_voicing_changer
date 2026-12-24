@@ -7,6 +7,7 @@ import type { PlanItem } from '../core/engine';
 import { MidiReadError, readMidi } from '../core/midi/read';
 import { writeSong } from '../core/midi/write';
 import { autoSpelling } from '../core/noteName';
+import { outputTrackName } from '../core/reimport';
 import { SAMPLES, sampleSong } from '../core/samples';
 import { styleAt } from '../core/style/ranges';
 import { ticksToSeconds } from '../core/timeline';
@@ -17,7 +18,7 @@ import { PlanClient } from '../worker/planClient';
 import { Detail } from './Detail';
 import { Help } from './Help';
 import { MoreSettings, SavePanel, Segmented, VoicingBar } from './Settings';
-import { INITIAL, reducer, selectionSpan, type State } from './state';
+import { INITIAL, reducer, selectionSpan, sourceMatches, type State } from './state';
 import { Strip } from './Strip';
 
 const EMPTY = new Map<string, PlanItem>();
@@ -149,10 +150,10 @@ export function App() {
     if (!project) return;
     const list = project.segments.map((s) => plan.get(s.id)?.voicing ?? null);
     const notes = toOutputNotes(project.song, project.segments, list, project.voicing.profile, project.output);
-    const url = URL.createObjectURL(new Blob([writeSong(project.song, notes, 'Guitar Voicing') as Uint8Array<ArrayBuffer>], { type: 'audio/midi' }));
+    const url = URL.createObjectURL(new Blob([writeSong(project.song, notes, outputTrackName(outputShift(project.voicing.profile))) as Uint8Array<ArrayBuffer>], { type: 'audio/midi' }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${project.song.name.replace(/[\\/:*?"<>|]/g, '_')}_guitar.mid`;
+    a.download = `${project.song.name.replace(/[\\/:*?"<>|]/g, '_').replace(/_guitar$/, '')}_guitar.mid`;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 10000);
   };
@@ -173,6 +174,7 @@ export function App() {
     </select>
   );
 
+  const matches = useMemo(() => (segments && styleRanges && pins && voicing ? sourceMatches({ segments, styleRanges, pins, voicing }).length : 0), [segments, styleRanges, pins, voicing]);
   const spelling = useMemo(() => (!project || project.spelling === 'auto' ? autoSpelling(project?.song.keySigs ?? [], sourceNotes) : project.spelling), [project?.spelling, project?.song, sourceNotes]);
 
   if (!project) {
@@ -207,6 +209,7 @@ export function App() {
   };
   const technique = same<Technique>((t) => styleAt(project.styleRanges, t)?.technique ?? 'chord');
   const guitar = same<GuitarStyle | 'song'>((t) => styleAt(project.styleRanges, t)?.guitar ?? 'song');
+  const pinCount = Object.keys(project.pins).length;
   const count = selection.to - selection.from + 1;
   const bpm = 60e6 / (project.song.tempos[0]?.usPerBeat ?? 500000);
 
@@ -240,6 +243,12 @@ export function App() {
           </div>
         )}
         <VoicingBar settings={project.voicing} dispatch={dispatch} />
+        {(matches > 0 || pinCount > 0) && (
+          <div className="pin-row small">
+            {matches > 0 && <span>元の音の並びのまま押さえられるコード: {matches} 個 <button type="button" onClick={() => dispatch({ type: 'pinSource' })}>元の形のまま使う</button></span>}
+            {pinCount > 0 && <span>形を固定したコード: {pinCount} 個 <button type="button" onClick={() => dispatch({ type: 'unpinAll' })}>固定をすべて外す</button></span>}
+          </div>
+        )}
       </section>
 
       {!project.segments.length ? <p className="callout">このトラックにはコードがありません。使うトラックを選び直してください。</p> : (

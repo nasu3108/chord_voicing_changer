@@ -15,7 +15,7 @@ export function innerMutes(frets: Frets): number {
   return frets.slice(first, last + 1).filter((f) => f === null).length;
 }
 
-function toVoicing(frets: Frets, chord: ChordName, config: GuitarConfig, origin: Voicing['origin'], family?: Voicing['family']): Voicing {
+export function toVoicing(frets: Frets, chord: ChordName, config: GuitarConfig, origin: Voicing['origin'], family?: Voicing['family']): Voicing {
   const notes = notesOf(frets, config);
   const have = new Set(notes.map(pc));
   return {
@@ -25,7 +25,7 @@ function toVoicing(frets: Frets, chord: ChordName, config: GuitarConfig, origin:
 }
 
 /** 開放弦と一緒に押さえてよい、最も高いフレット */
-const OPEN_MIX_MAX_FRET = 4;
+export const OPEN_MIX_MAX_FRET = 4;
 
 interface Rules { omit: Set<number>; maxInnerMutes: number; minStrings: number }
 

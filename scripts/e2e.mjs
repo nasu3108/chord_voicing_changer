@@ -139,6 +139,15 @@ async function desktop() {
   await settled(page);
   assert.deepEqual([await names(page), await frets(page)], now);
   assert.equal(await page.locator('.band').count(), 2);
+  // 保存した .mid を読み込み直すと、同じ押さえ方と奏法で開き、保存し直しても同じ音になる
+  await page.locator('input[type=file]').setInputFiles(`${out}/final.mid`);
+  await page.getByText('9 個のコードを保存したときの押さえ方のまま開きました').waitFor();
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('.band').count(), 2);
+  await page.screenshot({ path: `${out}/4-reopened.png`, fullPage: true });
+  assert.deepEqual((await saveFile(page, 'again')).chords, saved.chords);
+  await page.getByRole('button', { name: '固定をすべて外す' }).click();
+  await page.getByRole('button', { name: '元の形のまま使う' }).waitFor();
   assert.ok(await noSideScroll(page));
   assert.deepEqual(problems, []);
   await context.close();

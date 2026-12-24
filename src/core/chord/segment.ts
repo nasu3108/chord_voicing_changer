@@ -110,6 +110,12 @@ export function analyze(song: Song, trackIds: string[], options = DEFAULT_SEGMEN
   });
 }
 
+/** 弾き直しや短い区間をまとめず、発音 1 回を 1 つの区間にする */
+export function analyzeOnsets(song: Song, trackIds: string[], options = DEFAULT_SEGMENT_OPTIONS): Segment[] {
+  return slice(selectedNotes(song, trackIds), options.onsetToleranceBeats * song.ppq)
+    .map((s) => makeSegment(s.start, s.end, s.notes));
+}
+
 /** 解析し直した結果に、手で直した区間(keep)を優先して重ねる */
 export function mergeAnalysis(fresh: Segment[], keep: Segment[]): Segment[] {
   const kept = [...keep].sort((a, b) => a.start - b.start);

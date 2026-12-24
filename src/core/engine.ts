@@ -7,13 +7,19 @@ import { moveCost, staticCost } from './voicing/cost';
 import { generateVoicings } from './voicing/generate';
 import { STYLE_PROFILES } from './voicing/guitarStyle';
 import { dedupeByPitch, pickVaried, type Ranked } from './voicing/pick';
-import { applyRange } from './voicing/range';
+import { voicingFromFrets } from './voicing/match';
+import { applyRange, isPlayable } from './voicing/range';
 import { bestPath } from './voicing/recommend';
 import { octaves, powerChords } from './voicing/techniques';
 import { PREFERENCES } from './voicing/weights';
 
 /** 区間の ID → 固定した押さえ方 */
-export interface Pin { frets: string; technique: Technique }
+export interface Pin {
+  frets: string;
+  technique: Technique;
+  /** 元の MIDI の音の並びから読み取った形。候補の一覧になくても、そのまま使う */
+  fromSource?: true;
+}
 export type Pins = Record<string, Pin>;
 
 export interface PlanInput {
@@ -79,6 +85,10 @@ export function makePlan({ segments, styleRanges, pins, settings }: PlanInput): 
     if (pin && seg.chosen && pin.technique === technique) {
       const match = (r: Ranked) => formatFrets(r.voicing.frets) === pin.frets;
       pinned = ranked.find(match) ?? rank(seg, technique, guitar === 'electric' ? 'acoustic' : 'electric').find(match);
+      if (!pinned && pin.fromSource) {
+        const v = voicingFromFrets(pin.frets, technique, seg.chosen, settings.config);
+        if (v && v.notes.length <= settings.profile.maxNotes && v.notes.every((n) => isPlayable(n, settings.profile))) pinned = { voicing: v, cost: 0 };
+      }
     }
     return { seg, technique, guitar, ranked, pin, pinned };
   });
@@ -91,7 +101,7 @@ export function makePlan({ segments, styleRanges, pins, settings }: PlanInput): 
     const used = path[i] === null ? null : layers[i][path[i]!];
     // 候補には、今使っている形を必ず入れる
     const picked = pickVaried(r.ranked, CHOICES).map((x) => x.voicing);
-    const choices = used && !picked.some((v) => v.frets === used.voicing.frets) ? [used.voicing, ...picked.slice(0, CHOICES - 1)] : picked;
+    const choices = used && !picked.some((v) => v.frets === used.voicing.frets) ? [used.voicing, ...picked.filter((v) => v.notes.join() !== used.voicing.notes.join()).slice(0, CHOICES - 1)] : picked;
     const pitch = new Set(choices.map((v) => v.notes.join()));
     const others = r.technique === 'chord'
       ? pickVaried(rank(r.seg, 'chord', r.guitar === 'electric' ? 'acoustic' : 'electric').filter((x) => !pitch.has(x.voicing.notes.join())), CHOICES).map((x) => x.voicing)
