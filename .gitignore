@@ -1,0 +1,8 @@
+node_modules/
+dist/
+dist-single/
+test-results/
+.DS_Store
+*.log
+# ユーザーの MIDI ファイル置き場(コミットしない)
+user-midi/
