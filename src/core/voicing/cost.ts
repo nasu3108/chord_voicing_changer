@@ -21,7 +21,7 @@ export function fingeringCost(v: Voicing, style: GuitarStyle): number {
   if (f.max - f.min >= 4) c += w.wideStretch;
   c += f.extraBarres * w.extraBarre;
   if (f.barre) c += s.barre + (f.barre.to - f.barre.from + 1) * s.barrePerString;
-  c += Math.max(0, f.min - s.comfortableFret) * s.highFret;
+  c += f.min * w.perPosition + Math.max(0, f.min - s.comfortableFret) * s.highFret;
   c += v.dropped.length * w.droppedNote + (v.bassChanged ? w.bassChanged : 0);
   if (v.technique !== 'chord') return c;
   const mutes = innerMutes(v.frets);

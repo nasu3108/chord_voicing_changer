@@ -15,6 +15,8 @@ export const WEIGHTS = {
     extraBarre: 0.6,
     omittedFifth: 0.3,
     omittedOther: 0.9,
+    /** 同じくらいの形なら、低い位置を選ぶ(1 フレットごと) */
+    perPosition: 0.005,
     droppedNote: 0.5,
     /** 省いたために最低音がベース音でなくなった */
     bassChanged: 1,

@@ -9,6 +9,7 @@
     "test": "vitest run",
     "build": "tsc --noEmit && vite build",
     "build:single": "tsc --noEmit && vite build --mode single",
+    "test:e2e": "node scripts/e2e.mjs",
     "samples": "vite-node scripts/makeSamples.ts",
     "docs": "vite-node scripts/makeDocs.ts"
   },

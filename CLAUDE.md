@@ -324,4 +324,6 @@ docs/         基本の形を増やしたときの、情報源の記録
 - 型チェックのみ: `npm run typecheck`
 - ビルド: `npm run build`
 - 1 ファイル版のビルド: `npm run build:single`(`dist-single/index.html`)
+- 画面を通しで動かすテスト: `npm run build:single` のあとに `npm run test:e2e`(Playwright が必要)
 - サンプルと確認用の MIDI の作り直し: `npm run samples`
+- 押さえ方の一覧(`docs/computed-voicings.md`)と変換結果のサンプルの作り直し: `npm run docs`
