@@ -4,6 +4,7 @@ import {
   DEFAULT_SEGMENT_OPTIONS, analyze, mergeAnalysis, mergeWithNext, moveStart, selectedNotes, splitSegment,
   type SegmentOptions,
 } from '../core/chord/segment';
+import { sameChord } from '../core/chord/qualities';
 import { DEFAULT_OUTPUT, type OutputSettings } from '../core/convert';
 import type { Pin, Pins } from '../core/engine';
 import { defaultTrackIds } from '../core/midi/read';
@@ -11,7 +12,7 @@ import { analyzeOurs, isOurs, outputFor, undoShift } from '../core/reimport';
 import { applyStyle, clearStyle, resizeStyle, styleAt } from '../core/style/ranges';
 import { formatFrets } from '../core/voicing/basicShapes';
 import type { Spelling } from '../core/noteName';
-import { matchVoicing, type Match } from '../core/voicing/match';
+import { matchVoicing, techniqueOf, type Match } from '../core/voicing/match';
 
 /** 保存と「元に戻す」の単位 */
 export interface Project {
@@ -68,10 +69,17 @@ const usesOurs = (p: Pick<Project, 'song' | 'trackIds'>) =>
 const analyzeProject = (p: Pick<Project, 'song' | 'trackIds' | 'analysis'>) =>
   (usesOurs(p) ? analyzeOurs : analyze)(p.song, p.trackIds, p.analysis);
 
+/** コード名が、元の音から読み取れるものか。別のコードに変えた区間では false */
+function namesSource(seg: Segment): boolean {
+  if (!seg.chosen || seg.candidates.some((c) => sameChord(c, seg.chosen))) return true;
+  const special = techniqueOf([...new Set(seg.sourceNotes.map((n) => n.midi))].sort((a, b) => a - b));
+  return !!special && sameChord(special.chord, seg.chosen);
+}
+
 /** まだ固定していないコードのうち、元の音の並びのまま押さえられるもの */
 export function sourceMatches(p: Pick<Project, 'segments' | 'pins' | 'styleRanges' | 'voicing'>): { seg: Segment; match: Match }[] {
   return p.segments.flatMap((seg) => {
-    const match = p.pins[seg.id] ? null : matchVoicing(seg.sourceNotes, seg.chosen, p.voicing);
+    const match = p.pins[seg.id] || !namesSource(seg) ? null : matchVoicing(seg.sourceNotes, seg.chosen, p.voicing);
     const wanted = styleAt(p.styleRanges, seg.start)?.technique ?? 'chord';
     // 奏法を選んである範囲では、その奏法の形だけを使う
     return match && (wanted === 'chord' || wanted === match.voicing.technique) ? [{ seg, match }] : [];
