@@ -1,5 +1,5 @@
 import type { Note, Segment, Song } from '../types';
-import { pc } from '../types';
+import { isBlank, pc } from '../types';
 import { identify } from './identify';
 import { sameChord } from './qualities';
 
@@ -142,7 +142,7 @@ export function splitSegment(segments: Segment[], id: string, at: number, notes:
       const made = makeSegment(a, b, own.length ? own : s.sourceNotes);
       // 同じ音が続くだけなら、直したコード名を引き継ぐ
       const chosen = !made.chosen || sameChord(made.chosen, s.candidates[0]) ? s.chosen : made.chosen;
-      return { ...made, id: sid, chosen, edited: true };
+      return { ...made, id: sid, chosen, edited: true, ...(s.blank && { blank: true, sourceEnd: b }) };
     };
     return [half(s.start, at, s.id), half(at, s.end, newSegmentId())];
   });
@@ -152,6 +152,8 @@ export function mergeWithNext(segments: Segment[], id: string): Segment[] {
   const i = segments.findIndex((s) => s.id === id);
   if (i < 0 || i + 1 >= segments.length) return segments;
   const [a, b] = [segments[i], segments[i + 1]];
+  // 空白につなげるときは、コードのある方の内容を残す
+  if (isBlank(a) && !isBlank(b)) return [...segments.slice(0, i), { ...b, start: a.start, edited: true }, ...segments.slice(i + 2)];
   return [...segments.slice(0, i), { ...a, end: b.end, sourceEnd: b.sourceEnd, edited: true }, ...segments.slice(i + 2)];
 }
 

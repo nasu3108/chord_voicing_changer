@@ -41,7 +41,7 @@ function readSaved(path) {
   return { data, chords: [...groups.values()] };
 }
 async function saveFile(page, name) {
-  const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: '.mid を保存' }).click()]);
+  const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'コードの .mid を保存' }).click()]);
   await d.saveAs(`${out}/${name}.mid`);
   return readSaved(`${out}/${name}.mid`);
 }
@@ -50,10 +50,10 @@ async function desktop() {
   const { page, problems, context } = await open({ viewport: { width: 1280, height: 900 } });
   await page.screenshot({ path: `${out}/0-start.png` });
   // 壊れたファイル → 理由を表示
-  await page.locator('input[type=file]').setInputFiles({ name: 'broken.mid', mimeType: 'audio/midi', buffer: Buffer.from('not midi') });
+  await page.locator('input[type=file]').last().setInputFiles({ name: 'broken.mid', mimeType: 'audio/midi', buffer: Buffer.from('not midi') });
   await page.getByText('MIDI ファイル(.mid)ではないようです').waitFor();
   // 読み込み
-  await page.locator('input[type=file]').setInputFiles('samples/rock.mid');
+  await page.locator('input[type=file]').last().setInputFiles('samples/rock.mid');
   await settled(page);
   assert.deepEqual(await names(page), ['E', 'G', 'A', 'C', 'D', 'Em', 'C', 'D', 'E']);
   await page.screenshot({ path: `${out}/1-loaded.png`, fullPage: true });
@@ -151,7 +151,7 @@ async function desktop() {
   assert.deepEqual([await names(page), await frets(page)], now);
   assert.equal(await page.locator('.band').count(), 2);
   // 保存した .mid を読み込み直すと、同じ押さえ方と奏法で開き、保存し直しても同じ音になる
-  await page.locator('input[type=file]').setInputFiles(`${out}/final.mid`);
+  await page.locator('input[type=file]').last().setInputFiles(`${out}/final.mid`);
   await page.getByText('9 個のコードを保存したときの押さえ方のまま開きました').waitFor();
   await page.waitForTimeout(300);
   assert.equal(await page.locator('.band').count(), 2);
@@ -159,6 +159,87 @@ async function desktop() {
   assert.deepEqual((await saveFile(page, 'again')).chords, saved.chords);
   await page.getByRole('button', { name: '固定をすべて外す' }).click();
   await page.getByRole('button', { name: '元の形のまま使う' }).waitFor();
+  assert.ok(await noSideScroll(page));
+  assert.deepEqual(problems, []);
+  await context.close();
+}
+
+/** 作業ファイル、ストラム、空白、追加の読み込み */
+async function songwork() {
+  const { page, problems, context } = await open({ viewport: { width: 1280, height: 900 } });
+  const chip = (i) => page.locator(`[data-chip="${i}"]`);
+  const save = async (label, file) => {
+    const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: label, exact: true }).click()]);
+    await d.saveAs(`${out}/${file}`);
+    return d.suggestedFilename();
+  };
+  await page.locator('input[type=file]').setInputFiles('samples/rock.mid');
+  await settled(page);
+  const plain = await saveFile(page, 'plain');
+
+  // 選んだ範囲にストラムを付け、マスと向きを変える
+  await chip(0).click();
+  await chip(3).click({ modifiers: ['Shift'] });
+  await page.getByLabel('新しいストラムを作る').selectOption({ label: '8 ビートから' });
+  await page.locator('.band.strum').waitFor();
+  const cell = (i) => page.locator(`[data-step="${i}"]`);
+  await cell(1).click(); // のばす → 無音
+  assert.equal(await cell(1).getAttribute('data-symbol'), '-');
+  await cell(1).click();
+  await cell(1).click(); // ストラム → ミュート
+  assert.equal(await cell(1).getAttribute('data-symbol'), 'M');
+  await page.getByLabel('1小節目 1拍目の2の向き').click();
+  assert.match(await cell(1).getAttribute('aria-label'), /ミュート・アップ/);
+  // なぞって伸ばす
+  const [a, b] = [await cell(8).boundingBox(), await cell(11).boundingBox()];
+  await page.mouse.move(a.x + 8, a.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(b.x + 8, b.y + 20, { steps: 4 });
+  await page.mouse.up();
+  assert.deepEqual(await Promise.all([8, 9, 10, 11].map((i) => cell(i).getAttribute('data-symbol'))), ['S', '=', '=', '=']);
+  await page.screenshot({ path: `${out}/6-strum.png`, fullPage: true });
+  await page.getByRole('button', { name: '▶ 選んだコードの前後で聴く' }).click();
+  await page.locator('[data-playing]').waitFor();
+  await page.getByRole('button', { name: '■ 止める' }).click();
+  assert.match(await save('ストラムの .mid を保存', 'strum.mid'), /_strum\.mid$/);
+  const strum = readSaved(`${out}/strum.mid`);
+  assert.ok(strum.chords.every((c) => c.filter((n) => n >= 48).length <= 1), '弦の音が同時に鳴っている');
+  assert.ok(strum.chords.flat().includes(37));
+  assert.ok(strum.chords.flat().every((n) => n === 36 || n === 37 || (n >= 48 && n <= 94)));
+  // いつもの MIDI は、ストラムを付けても変わらない
+  assert.deepEqual((await saveFile(page, 'plain2')).chords, plain.chords);
+
+  // 空白を入れる
+  await chip(4).click();
+  await page.getByText('空白の小節を入れる', { exact: true }).click();
+  await page.getByLabel('空白の小節数').fill('2');
+  await page.getByRole('button', { name: '前に入れる' }).click();
+  await page.locator('.chip.blank').waitFor();
+  assert.equal((await names(page))[4], '空白');
+  await page.waitForTimeout(300);
+
+  // 作業ファイルに保存して、閉じて、開く
+  assert.match(await save('作業を保存', 'work.voicing.json'), /\.voicing\.json$/);
+  const now = [await names(page), await frets(page)];
+  await page.getByRole('button', { name: '閉じる', exact: true }).click();
+  await page.locator('input[type=file]').setInputFiles(`${out}/work.voicing.json`);
+  await page.getByText('を開きました').waitFor();
+  await page.waitForTimeout(400);
+  assert.deepEqual([await names(page), await frets(page)], now);
+  assert.equal(await page.locator('.band.strum').count(), 1);
+
+  // 空白の位置に、別の MIDI を入れる
+  await chip(4).click();
+  await page.locator('input[type=file]').first().setInputFiles('samples/slash.mid');
+  await page.getByText('どう取り込みますか').waitFor();
+  await page.screenshot({ path: `${out}/7-incoming.png`, fullPage: true });
+  await page.getByRole('button', { name: /「空白」の位置に入れる/ }).click();
+  await page.getByText('MIDI を取り込みました').waitFor();
+  assert.equal(await page.locator('.chip.blank').count(), 0);
+  assert.deepEqual((await names(page)).slice(0, 4), now[0].slice(0, 4));
+  assert.ok(await page.locator('.new').count() > 0);
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${out}/8-merged.png`, fullPage: true });
   assert.ok(await noSideScroll(page));
   assert.deepEqual(problems, []);
   await context.close();
@@ -177,6 +258,8 @@ async function phone(colorScheme) {
   await page.locator('.band.power').waitFor();
   await page.waitForTimeout(200);
   await page.getByRole('button', { name: 'コードを変える' }).tap();
+  await page.getByLabel('新しいストラムを作る').selectOption({ label: '16 ビート カッティングから' });
+  await page.locator('.band.strum').waitFor();
   assert.ok(await noSideScroll(page), '横にはみ出している');
   await page.screenshot({ path: `${out}/3-phone-${colorScheme}.png`, fullPage: true });
   assert.deepEqual(problems, []);
@@ -185,7 +268,7 @@ async function phone(colorScheme) {
 
 try {
   writeFileSync(`${out}/.keep`, '');
-  await Promise.all([desktop(), phone('light'), phone('dark')]);
+  await Promise.all([desktop(), songwork(), phone('light'), phone('dark')]);
   console.log('e2e: すべて成功');
 } finally {
   await browser.close();

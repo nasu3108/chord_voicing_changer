@@ -1,10 +1,15 @@
-import type { ChordName, Segment, Song, StyleRange, VoicingSettings } from '../core/types';
+import type { ChordName, Note, Segment, Song, StyleRange, VoicingSettings } from '../core/types';
 import { DEFAULT_VOICING_SETTINGS } from '../core/types';
 import {
   DEFAULT_SEGMENT_OPTIONS, analyze, mergeAnalysis, mergeWithNext, moveStart, selectedNotes, splitSegment,
   type SegmentOptions,
 } from '../core/chord/segment';
 import { sameChord } from '../core/chord/qualities';
+import { mergeSong } from '../core/merge';
+import {
+  DEFAULT_STRUM_OUTPUT, applyStrum, resizeStrum, type StrumOutput, type StrumPattern, type StrumRange, type StrumStep,
+} from '../core/strum';
+import { insertBlank, placeNotes, removeBlank, rescaleSong } from '../core/structure';
 import { DEFAULT_OUTPUT, type OutputSettings } from '../core/convert';
 import type { Pin, Pins } from '../core/engine';
 import { defaultTrackIds } from '../core/midi/read';
@@ -25,6 +30,9 @@ export interface Project {
   output: OutputSettings;
   analysis: SegmentOptions;
   spelling: 'auto' | Spelling;
+  strums: StrumPattern[];
+  strumRanges: StrumRange[];
+  strumOutput: StrumOutput;
 }
 export interface State {
   project: Project | null;
@@ -52,6 +60,16 @@ export type Action =
   | { type: 'style'; patch: Partial<Pick<StyleRange, 'technique' | 'guitar'>> }
   | { type: 'clearStyle'; index: number }
   | { type: 'resizeStyle'; index: number; start: number; end: number }
+  | { type: 'merge-midi'; song: Song; mode: 'whole' | 'part' }
+  | { type: 'insertBlank'; at: number; length: number }
+  | { type: 'removeBlank'; id: string }
+  | { type: 'addStrum'; pattern: StrumPattern }
+  | { type: 'editStrum'; id: string; patch: { name?: string; steps?: StrumStep[] } }
+  | { type: 'deleteStrum'; id: string }
+  | { type: 'strum'; patternId: string | null }
+  | { type: 'resizeStrum'; index: number; start: number; end: number }
+  | { type: 'clearStrum'; index: number }
+  | { type: 'strumOutput'; patch: Partial<StrumOutput> }
   | { type: 'pinSource' }
   | { type: 'unpinAll' }
   | { type: 'pin'; id: string; pin: Pin | null }
@@ -112,6 +130,8 @@ export function newProject(input: Song, base?: Project | null): Project {
   const project: Project = {
     song, trackIds, analysis, segments, styleRanges: [], pins: {},
     voicing: base?.voicing ?? DEFAULT_VOICING_SETTINGS, output: base?.output ?? DEFAULT_OUTPUT, spelling: base?.spelling ?? 'auto',
+    // ストラムは曲が変わっても使い回せるように引き継ぐ(範囲は曲ごと)
+    strums: base?.strums ?? [], strumRanges: [], strumOutput: base?.strumOutput ?? DEFAULT_STRUM_OUTPUT,
   };
   if (!usesOurs(project)) return project;
   // 前に書き出した MIDI。押さえ方も、出力の高さや位置も、書き出したときのまま引き継ぐ
@@ -125,7 +145,7 @@ export function newProject(input: Song, base?: Project | null): Project {
 
 /** 手で直した区間と、形を固定した区間を残して解析し直す */
 function reanalyze(p: Project): Project {
-  const keep = p.segments.filter((s) => s.edited || p.pins[s.id]);
+  const keep = p.segments.filter((s) => s.edited || s.blank || p.pins[s.id]);
   return { ...p, segments: mergeAnalysis(analyzeProject(p), keep) };
 }
 const without = (pins: Pins, id: string): Pins => Object.fromEntries(Object.entries(pins).filter(([k]) => k !== id));
@@ -143,10 +163,24 @@ function edit(p: Project, a: Action, s: State): Project {
       const next = reanalyze({ ...p, trackIds: a.ids, pins });
       return usesOurs(next) ? pinSource(next) : next;
     }
+    case 'removeBlank': return removeBlank(p, a.id);
+    case 'addStrum': {
+      const { start, end } = selectionSpan(p, s.selection);
+      return { ...p, strums: [...p.strums, a.pattern], strumRanges: applyStrum(p.strumRanges, start, end, a.pattern.id) };
+    }
+    case 'editStrum': return { ...p, strums: p.strums.map((x) => (x.id === a.id ? { ...x, ...a.patch } : x)) };
+    case 'deleteStrum': return { ...p, strums: p.strums.filter((x) => x.id !== a.id), strumRanges: p.strumRanges.filter((x) => x.patternId !== a.id) };
+    case 'strum': {
+      const { start, end } = selectionSpan(p, s.selection);
+      return { ...p, strumRanges: applyStrum(p.strumRanges, start, end, a.patternId) };
+    }
+    case 'resizeStrum': return { ...p, strumRanges: resizeStrum(p.strumRanges, a.index, a.start, a.end) };
+    case 'clearStrum': return { ...p, strumRanges: p.strumRanges.filter((_, i) => i !== a.index) };
+    case 'strumOutput': return { ...p, strumOutput: { ...p.strumOutput, ...a.patch } };
     case 'pinSource': return pinSource(p);
     case 'unpinAll': return { ...p, pins: {} };
     case 'analysis': return reanalyze({ ...p, analysis: { ...p.analysis, ...a.patch } });
-    case 'resetAnalysis': return { ...p, segments: analyzeProject(p), pins: {} };
+    case 'resetAnalysis': return { ...p, segments: mergeAnalysis(analyzeProject(p), p.segments.filter((x) => x.blank).map((x) => ({ ...x, chosen: null }))), pins: {} };
     case 'voicing': return { ...p, voicing: { ...p.voicing, ...a.patch } };
     case 'profile': return { ...p, voicing: { ...p.voicing, profile: { ...p.voicing.profile, ...a.patch } } };
     case 'output': return { ...p, output: { ...p.output, ...a.patch } };
@@ -185,7 +219,70 @@ function moveSegment(p: Project, id: string, start: number): Project {
   const now = segments.find((x) => x.id === id);
   if (!old || !now) return p;
   const move = (t: number) => (t === old.start ? now.start : t);
-  return { ...p, segments, styleRanges: p.styleRanges.map((r) => ({ ...r, start: move(r.start), end: move(r.end) })).filter((r) => r.end > r.start) };
+  return {
+    ...p, segments,
+    styleRanges: p.styleRanges.map((r) => ({ ...r, start: move(r.start), end: move(r.end) })).filter((r) => r.end > r.start),
+    strumRanges: p.strumRanges.map((r) => ({ ...r, start: move(r.start), end: move(r.end), anchor: move(r.anchor) })).filter((r) => r.end > r.start),
+  };
+}
+
+/**
+ * コードの MIDI を追加で読み込む。
+ * whole は曲全体を書き直した MIDI、part は選んだ位置に入れる一部分だけの MIDI
+ */
+function mergeMidi(p: Project, input: Song, mode: 'whole' | 'part', selection: State['selection']): { project: Project; notice: string } {
+  const fresh = rescaleSong(undoShift(input).song, p.song.ppq);
+  const names = p.song.tracks.filter((t) => p.trackIds.includes(t.id)).map((t) => t.name);
+  const same = fresh.tracks.filter((t) => names.includes(t.name) && !t.isDrum).map((t) => t.id);
+  const freshIds = same.length ? same : defaultTrackIds(fresh);
+  const incoming = selectedNotes(fresh, freshIds);
+  if (!incoming.length) return { project: p, notice: '読み込んだ MIDI に、コードの音が見つかりませんでした。曲はそのままです。' };
+
+  let next: Pick<Project, 'song' | 'trackIds' | 'analysis'> = { song: { ...fresh, name: p.song.name }, trackIds: freshIds, analysis: p.analysis };
+  let cut = 0;
+  let current = p.segments;
+  if (mode === 'part') {
+    const target = p.segments[selection.from];
+    if (!target) return { project: p, notice: '入れる位置のコードを選んでから読み込んでください。' };
+    // 空白に入れるときは、続いている空白の終わりまでに収める
+    let limit = Infinity;
+    if (target.blank) {
+      limit = target.end;
+      for (let i = selection.from + 1; p.segments[i]?.blank; i++) limit = p.segments[i].end;
+    }
+    const placed = placeNotes(incoming, fresh, target.start, limit);
+    cut = placed.cut;
+    // 入れた長さのぶんだけ空白を減らし、残りは空白のままにする
+    current = p.segments.flatMap((s) => {
+      if (!s.blank || s.end <= target.start || s.start >= placed.end) return [s];
+      return s.end > placed.end ? [{ ...s, start: placed.end }] : [];
+    });
+    const keepOut = (n: Note): Note[] => {
+      if (n.start >= target.start && n.start < placed.end) return [];
+      return [n.start < target.start && n.end > target.start ? { ...n, end: target.start } : n];
+    };
+    const [main] = p.trackIds;
+    next = {
+      ...next, trackIds: p.trackIds,
+      song: {
+        ...p.song, endTick: Math.max(p.song.endTick, placed.end),
+        tracks: p.song.tracks.map((t) => (!p.trackIds.includes(t.id) ? t : {
+          ...t, notes: [...t.notes.flatMap(keepOut), ...(t.id === main ? placed.notes : [])].sort((x, y) => x.start - y.start || x.midi - y.midi),
+        })),
+      },
+    };
+  }
+  const { segments, styleRanges, strumRanges, kept, added, removed } = mergeSong({
+    ...p, segments: current, before: analyzeProject(p), after: analyzeProject(next), notes: selectedNotes(next.song, next.trackIds), tolerance: p.song.ppq / 8,
+  });
+  const ids = new Set(segments.map((s) => s.id));
+  const pins = Object.fromEntries(Object.entries(p.pins).filter(([id]) => ids.has(id)));
+  const project = { ...p, ...next, segments, styleRanges, strumRanges, pins };
+  return {
+    project: usesOurs(project) ? pinSource(project) : project,
+    notice: `MIDI を取り込みました。変わっていない ${kept} 個のコードは設定をそのまま残し、${added} 個を新しく入れました(一覧に「新」と出ます)。`
+      + (removed ? `なくなったか変わったコードは ${removed} 個です。` : '') + (cut ? `⚠ 空白に入りきらない ${cut} 個の音は入れていません。` : ''),
+  };
 }
 
 const clamp = (sel: State['selection'], count: number): State['selection'] => {
@@ -219,6 +316,18 @@ export function reducer(s: State, a: Action): State {
       const [project, ...future] = s.future;
       if (!project || !s.project) return s;
       return { ...s, project, past: [...s.past, s.project], future, selection: clamp(s.selection, project.segments.length), notice: null };
+    }
+    case 'merge-midi': {
+      if (!s.project) return s;
+      const { project, notice } = mergeMidi(s.project, a.song, a.mode, s.selection);
+      if (project === s.project) return { ...s, notice };
+      return { ...s, project, past: [...s.past, s.project].slice(-HISTORY), future: [], selection: clamp(s.selection, project.segments.length), notice };
+    }
+    case 'insertBlank': {
+      if (!s.project || a.length <= 0) return s;
+      const { next, id } = insertBlank(s.project, a.at, a.length);
+      const at = next.segments.findIndex((x) => x.id === id);
+      return { ...s, project: next, past: [...s.past, s.project].slice(-HISTORY), future: [], selection: { from: at, to: at }, notice: null };
     }
     default: {
       if (!s.project) return s;

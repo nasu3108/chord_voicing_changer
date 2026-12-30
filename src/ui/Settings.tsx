@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import type { OutputSettings } from '../core/convert';
 import type { PlanItem } from '../core/engine';
-import type { GuitarStyle, Preference, VoicingSettings } from '../core/types';
+import { isBlank, type GuitarStyle, type Preference, type VoicingSettings } from '../core/types';
 import { PREFERENCES } from '../core/voicing/weights';
 import type { Action, Project } from './state';
 
@@ -68,7 +68,7 @@ export function MoreSettings({ project, dispatch }: { project: Project; dispatch
         <Choice label="まとめる短さ" value={analysis.minLengthBeats} options={[[1 / 4, '1/4 拍より短い区間(標準)'], [1 / 2, '半拍より短い区間'], [1, '1 拍より短い区間']]} onChange={(minLengthBeats) => dispatch({ type: 'analysis', patch: { minLengthBeats } })} />
         <Choice label="同じコードを分ける高さの差" value={analysis.registerJump} options={[[3, '3 半音'], [5, '5 半音(標準)'], [8, '8 半音'], [99, '分けない']]} onChange={(registerJump) => dispatch({ type: 'analysis', patch: { registerJump } })} />
         <Choice label="シャープとフラット" value={project.spelling} options={[['auto', '調に合わせる'], ['sharp', '# で書く'], ['flat', 'b で書く']]} onChange={(value) => dispatch({ type: 'spelling', value })} />
-        <button type="button" onClick={() => { if (window.confirm('コード名や区間の手直しと、押さえ方の固定をすべて消して、解析し直します。よろしいですか?')) dispatch({ type: 'resetAnalysis' }); }}>手直しを消して解析し直す</button>
+        <button type="button" onClick={() => { if (window.confirm('コード名や区間の手直しと、押さえ方の固定をすべて消して、解析し直します(空白とストラムは残ります)。よろしいですか?')) dispatch({ type: 'resetAnalysis' }); }}>手直しを消して解析し直す</button>
       </Group>
     </details>
   );
@@ -79,12 +79,13 @@ export function SavePanel({ project, plan, dispatch, onSave, busy }: {
 }) {
   const o = project.output;
   const set = (patch: Partial<OutputSettings>) => dispatch({ type: 'output', patch });
-  const silent = plan.filter((p) => !p.voicing).length;
+  const blanks = new Set(project.segments.filter(isBlank).map((s) => s.id));
+  const silent = plan.filter((p) => !p.voicing && !blanks.has(p.id)).length;
   const dropped = plan.filter((p) => p.voicing?.dropped.length).length;
   const bass = plan.filter((p) => p.voicing?.bassChanged).length;
   return (
     <section className="panel save" aria-label="保存">
-      <h2>MIDI を保存</h2>
+      <h2>コードの MIDI を保存</h2>
       <div className="fields">
         <Choice label="次のコードとのすき間" value={o.gap} options={[[10, 'ごくわずか'], [30, '1/16 拍'], [60, '1/8 拍'], [120, '1/4 拍'], [240, '半拍'], [480, '1 拍']]} onChange={(gap) => set({ gap })} />
         <Choice label="拍より前に出す" value={o.lead} options={[[0, '出さない'], [20, '1/24 拍'], [40, '1/12 拍'], [60, '1/8 拍']]} onChange={(lead) => set({ lead })} hint="少し前に出すと、つなぎが自然になります(NI のマニュアル)" />
@@ -94,7 +95,7 @@ export function SavePanel({ project, plan, dispatch, onSave, busy }: {
         <Choice label="強さの上限" value={o.velocityCap} options={[[110, '110(スライドを防ぐ)'], [127, '上限なし']]} onChange={(velocityCap) => set({ velocityCap })} />
       </div>
       <div className="save-row">
-        <button type="button" className="primary" onClick={onSave} disabled={busy || silent === plan.length}>.mid を保存</button>
+        <button type="button" className="primary" onClick={onSave} disabled={busy || plan.every((p) => !p.voicing)}>コードの .mid を保存</button>
         <div>
           <p><b>Session Guitarist 側の準備:</b> パターンのスロットの Voicing を「As played」にし、奇数番目の小節から置いてください。</p>
           {silent > 0 && <p className="warn">⚠ {silent} 個のコードは形が決まっていないので、無音になります。</p>}

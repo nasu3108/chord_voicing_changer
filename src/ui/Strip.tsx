@@ -3,7 +3,7 @@ import { formatChord } from '../core/chord/qualities';
 import type { PlanItem } from '../core/engine';
 import { noteName, type Spelling } from '../core/noteName';
 import { listBars } from '../core/timeline';
-import type { StyleRange } from '../core/types';
+import { isBlank, type StyleRange } from '../core/types';
 import { formatFrets } from '../core/voicing/basicShapes';
 import { fingeringOf } from '../core/voicing/cost';
 import type { Action, Project, State } from './state';
@@ -31,12 +31,16 @@ export function rangeText(r: StyleRange): string {
   return [r.technique !== 'chord' && TECHNIQUE_LABEL[r.technique], r.guitar && `${GUITAR_LABEL[r.guitar]}の形`].filter(Boolean).join('・');
 }
 
+/** 帯 1 本ぶん。奏法とストラムで共通 */
+type Row = 'style' | 'strum';
+interface Band { start: number; end: number; text: string; className: string }
+
 export function Strip({ project, plan, selection, spelling, rangeMode, setRangeMode, playhead, layout, dispatch }: Props) {
-  const { segments, song, styleRanges } = project;
+  const { segments, song, styleRanges, strumRanges, strums } = project;
   const box = useRef<HTMLDivElement>(null);
   const drag = useRef<{ anchor: number; moved: boolean } | null>(null);
   const tapped = useRef<number | null>(null);
-  const [resizing, setResizing] = useState<{ index: number; start: number; end: number } | null>(null);
+  const [resizing, setResizing] = useState<{ row: Row; index: number; start: number; end: number } | null>(null);
 
   const { lefts, total } = useMemo(() => {
     const out: number[] = [];
@@ -96,53 +100,61 @@ export function Strip({ project, plan, selection, spelling, rangeMode, setRangeM
     const x = clientX - el.getBoundingClientRect().left + el.scrollLeft;
     return Math.max(0, Math.min(segments.length - 1, lefts.findLastIndex((l) => l <= x)));
   };
-  const resized = (r: StyleRange, side: 'start' | 'end', i: number) => (side === 'start'
+  const rows: Record<Row, Band[]> = {
+    style: styleRanges.map((r) => ({ start: r.start, end: r.end, text: rangeText(r), className: r.technique })),
+    strum: strumRanges.map((r) => ({ start: r.start, end: r.end, text: `ストラム: ${strums.find((x) => x.id === r.patternId)?.name ?? ''}`, className: 'strum' })),
+  };
+  const resized = (r: Band, side: 'start' | 'end', i: number) => (side === 'start'
     ? { start: Math.min(segments[i].start, r.end - 1), end: r.end }
     : { start: r.start, end: Math.max(segments[i].end, r.start + 1) });
-  const commit = (index: number, side: 'start' | 'end', i: number) => {
-    const r = styleRanges[index];
+  const commit = (row: Row, index: number, side: 'start' | 'end', i: number) => {
+    const r = rows[row][index];
     const first = segments.findIndex((s) => s.end > r.start);
     const last = segments.findLastIndex((s) => s.start < r.end);
     const target = side === 'start' ? Math.min(i, last) : Math.max(i, first);
     if (target < 0 || target >= segments.length) return;
     const span = resized(r, side, target);
-    if (span.start !== r.start || span.end !== r.end) dispatch({ type: 'resizeStyle', index, ...span });
+    if (span.start !== r.start || span.end !== r.end) dispatch({ type: row === 'style' ? 'resizeStyle' : 'resizeStrum', index, ...span });
   };
-  const handle = (index: number, side: 'start' | 'end') => {
-    const r = styleRanges[index];
+  const handle = (row: Row, index: number, side: 'start' | 'end') => {
+    const r = rows[row][index];
     const at = side === 'start' ? segments.findIndex((s) => s.end > r.start) : segments.findLastIndex((s) => s.start < r.end);
     return (
       <button
-        type="button" className={`handle ${side}`} aria-label={`${rangeText(r)}の範囲の${side === 'start' ? '始まり' : '終わり'}(左右キーで動かせます)`}
-        onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); setResizing({ index, start: r.start, end: r.end }); }}
-        onPointerMove={(e) => { if (resizing?.index === index) setResizing({ index, ...resized(r, side, segmentAt(e.clientX)) }); }}
-        onPointerUp={(e) => { if (resizing) { setResizing(null); commit(index, side, segmentAt(e.clientX)); } }}
+        type="button" className={`handle ${side}`} aria-label={`${r.text}の範囲の${side === 'start' ? '始まり' : '終わり'}(左右キーで動かせます)`}
+        onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); setResizing({ row, index, start: r.start, end: r.end }); }}
+        onPointerMove={(e) => { if (resizing?.row === row && resizing.index === index) setResizing({ row, index, ...resized(r, side, segmentAt(e.clientX)) }); }}
+        onPointerUp={(e) => { if (resizing) { setResizing(null); commit(row, index, side, segmentAt(e.clientX)); } }}
         onPointerCancel={() => setResizing(null)}
         onKeyDown={(e) => {
           const d = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
-          if (d) { e.preventDefault(); commit(index, side, at + d); }
+          if (d) { e.preventDefault(); commit(row, index, side, at + d); }
         }}
       />
     );
   };
+  const bands = (row: Row) => (
+    <div className="bands">
+      {rows[row].map((r, i) => {
+        const shown = resizing?.row === row && resizing.index === i ? resizing : r;
+        const left = xOf(shown.start);
+        return (
+          <div key={`${i}`} className={`band ${r.className}`} style={{ left, width: Math.max(24, xOf(shown.end) - left) }} title={r.text}>
+            {handle(row, i, 'start')}
+            <span className="band-label">{r.text}</span>
+            <button type="button" className="band-clear" aria-label={`${r.text}の範囲を解除`} onClick={() => dispatch({ type: row === 'style' ? 'clearStyle' : 'clearStrum', index: i })}>×</button>
+            {handle(row, i, 'end')}
+          </div>
+        );
+      })}
+    </div>
+  );
 
   return (
     <div className="strip" ref={box}>
       <div className="strip-inner" style={{ width: total }}>
-        <div className="bands">
-          {styleRanges.map((r, i) => {
-            const shown = resizing?.index === i ? resizing : r;
-            const left = xOf(shown.start);
-            return (
-              <div key={`${i}`} className={`band ${r.technique}`} style={{ left, width: Math.max(24, xOf(shown.end) - left) }} title={rangeText(r)}>
-                {handle(i, 'start')}
-                <span className="band-label">{rangeText(r)}</span>
-                <button type="button" className="band-clear" aria-label={`${rangeText(r)}の範囲を解除`} onClick={() => dispatch({ type: 'clearStyle', index: i })}>×</button>
-                {handle(i, 'end')}
-              </div>
-            );
-          })}
-        </div>
+        {bands('style')}
+        {strumRanges.length > 0 && bands('strum')}
         <div className="chips" role="group" aria-label="コードの一覧">
           {segments.map((s, i) => {
             const p = plan.get(s.id);
@@ -150,11 +162,12 @@ export function Strip({ project, plan, selection, spelling, rangeMode, setRangeM
             const selected = i >= selection.from && i <= selection.to;
             const bar = barOf(s.start);
             const newBar = i === 0 || barOf(segments[i - 1].start) !== bar;
-            const warn = !s.chosen || (p && !v) || v?.dropped.length || v?.bassChanged;
+            const blank = isBlank(s);
+            const warn = (!s.chosen && !blank) || (p && !v && !blank) || v?.dropped.length || v?.bassChanged;
             return (
               <button
                 type="button" key={s.id} data-chip={i} aria-pressed={selected}
-                className={`chip${selected ? ' selected' : ''}${newBar ? ' bar' : ''}`} style={{ width: lefts[i + 1] - lefts[i] }}
+                className={`chip${selected ? ' selected' : ''}${newBar ? ' bar' : ''}${blank ? ' blank' : ''}`} style={{ width: lefts[i + 1] - lefts[i] }}
                 onPointerDown={(e) => { if (e.pointerType === 'mouse' && e.button === 0) drag.current = { anchor: i, moved: false }; }}
                 onPointerEnter={(e) => {
                   if (e.buttons === 1 && drag.current && drag.current.anchor !== i) {
@@ -176,11 +189,12 @@ export function Strip({ project, plan, selection, spelling, rangeMode, setRangeM
                 }}
               >
                 <span className="chip-bar">{newBar ? `${bar} 小節` : ' '}</span>
-                <span className="chip-name">{formatChord(s.chosen, spelling)}</span>
-                <span className="chip-frets">{v ? formatFrets(v.frets) : '―'}</span>
+                <span className="chip-name">{blank ? '空白' : formatChord(s.chosen, spelling)}</span>
+                <span className="chip-frets">{v ? formatFrets(v.frets) : blank ? '鳴らさない' : '―'}</span>
                 <span className="chip-flags">
                   {p?.pinned && <span title="押さえ方を固定">固定</span>}
-                  {s.edited && <span title="手で直した区間">直し</span>}
+                  {s.isNew && <span className="new" title="追加で読み込んだ MIDI で、新しく入ったか変わったコード">新</span>}
+                  {s.edited && !s.blank && <span title="手で直した区間">直し</span>}
                   {!!warn && <span className="warn" title="確認が必要です">⚠</span>}
                 </span>
               </button>

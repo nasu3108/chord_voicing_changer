@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { bassPc, formatChord, sameChord } from '../core/chord/qualities';
 import type { PlanItem } from '../core/engine';
 import { noteName, pcName, type Spelling } from '../core/noteName';
-import type { ChordName, Voicing } from '../core/types';
+import { isBlank, type ChordName, type Voicing } from '../core/types';
+import { eighthOfBar } from '../core/structure';
 import { formatFrets } from '../core/voicing/basicShapes';
 import { fingeringOf, moveCost } from '../core/voicing/cost';
 import { placeLabel } from '../core/voicing/pick';
@@ -83,6 +84,32 @@ function SegmentTools({ project, index, dispatch }: { project: Project; index: n
   );
 }
 
+const eighths = (n: number) => [Math.floor(n / 8) && `${Math.floor(n / 8)} 小節`, n % 8 && `${n % 8}/8 小節`].filter(Boolean).join('と ');
+
+/** 選んだコードの前後に空白を入れる */
+function BlankTools({ project, index, dispatch }: { project: Project; index: number; dispatch: (a: Action) => void }) {
+  const [bars, setBars] = useState(1);
+  const [rest, setRest] = useState(0);
+  const seg = project.segments[index];
+  const count = bars * 8 + rest;
+  const insert = (at: number) => dispatch({ type: 'insertBlank', at, length: Math.round(eighthOfBar(project.song, at) * count) });
+  return (
+    <>
+      <div className="segment-tools">
+        <span className="tool">
+          <label>長さ <input type="number" aria-label="空白の小節数" min={0} max={64} value={bars} onChange={(e) => setBars(Math.max(0, Math.min(64, Math.floor(Number(e.target.value)) || 0)))} /> 小節</label>
+          <label>+ <select aria-label="空白の 1/8 小節の数" value={rest} onChange={(e) => setRest(Number(e.target.value))}>
+            {Array.from({ length: 8 }, (_, i) => <option key={i} value={i}>{i}/8 小節</option>)}
+          </select></label>
+        </span>
+        <button type="button" disabled={!count} onClick={() => insert(seg.start)}>前に入れる</button>
+        <button type="button" disabled={!count} onClick={() => insert(seg.end)}>後ろに入れる</button>
+      </div>
+      <p className="muted small">{count ? `選んだところに ${eighths(count)}の空白を入れ、` : '長さを決めてください。'}{count > 0 && '後ろのコードや範囲の設定をまとめて後ろへずらします。'}{rest > 0 && ' 端数があると、後ろのコードは小節の頭からずれます。'}</p>
+    </>
+  );
+}
+
 export function Detail({ project, index, plan, spelling, dispatch, audition }: Props) {
   const [more, setMore] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -101,7 +128,8 @@ export function Detail({ project, index, plan, spelling, dispatch, audition }: P
     dispatch({ type: 'rename', id: seg.id, chord });
   };
   const original = seg.candidates[0];
-  const open = editing || !seg.chosen;
+  const blank = isBlank(seg);
+  const open = editing || (!seg.chosen && !blank);
   const prev = index > 0 ? plan.get(project.segments[index - 1].id)?.voicing ?? null : null;
   const cards = (list: Voicing[]) => list.map((v) => (
     <Card
@@ -116,16 +144,18 @@ export function Detail({ project, index, plan, spelling, dispatch, audition }: P
   return (
     <section className="panel detail" aria-label="選んだコード">
       <div className="detail-head">
-        <h2>{formatChord(seg.chosen, spelling)}</h2>
-        <button type="button" aria-expanded={open} disabled={!seg.chosen} onClick={() => setEditing(!editing)}>{open ? '▾' : '▸'} コードを変える</button>
+        <h2>{blank ? '空白' : formatChord(seg.chosen, spelling)}</h2>
+        <button type="button" aria-expanded={open} disabled={!seg.chosen && !blank} onClick={() => setEditing(!editing)}>{open ? '▾' : '▸'} {blank ? 'コードを入れる' : 'コードを変える'}</button>
         {original && seg.chosen && !sameChord(original, seg.chosen) && <span className="muted">元のコード: {formatChord(original, spelling)}</span>}
-        <p className="muted">
+        {seg.blank && <button type="button" onClick={() => dispatch({ type: 'removeBlank', id: seg.id })}>この空白を取り除いて詰める</button>}
+        {seg.sourceNotes.length > 0 && <p className="muted">
           元の音: {[...new Set(seg.sourceNotes.map((n) => n.midi))].sort((a, b) => a - b).map((n) => noteName(n, spelling)).join(' ')}
           <button type="button" className="link" onClick={() => audition([...new Set(seg.sourceNotes.map((n) => n.midi))])}>▶ 鳴らす</button>
-        </p>
+        </p>}
         {item?.pinned && <button type="button" onClick={() => dispatch({ type: 'pin', id: seg.id, pin: null })}>固定を外しておすすめに戻す</button>}
       </div>
-      {!seg.chosen && <p className="callout">⚠ コード名を判断できませんでした。コードを選ぶと、押さえ方が出ます。このままでは、この区間は無音になります。</p>}
+      {blank && <p className="muted">ここは何も鳴らしません。コードを入れるか、「MIDI を追加で読み込む」で、この位置にコードの MIDI を入れられます。</p>}
+      {!seg.chosen && !blank && <p className="callout">⚠ コード名を判断できませんでした。コードを選ぶと、押さえ方が出ます。このままでは、この区間は無音になります。</p>}
       {open && <ChordEditor seg={seg} spelling={spelling} onChange={rename} />}
       {item?.pinLost && <p className="callout">⚠ 固定した形は今の設定では使えないため、おすすめの形を使っています。</p>}
       {item?.bassIgnored && item.voicing && seg.chosen && <p className="callout">この奏法ではルートの音を弾くため、分数コードのベース音 {pcName(bassPc(seg.chosen), spelling)} は使いません。</p>}
@@ -144,6 +174,10 @@ export function Detail({ project, index, plan, spelling, dispatch, audition }: P
           )}
         </>
       )}
+      <details className="fix">
+        <summary>空白の小節を入れる</summary>
+        <BlankTools project={project} index={index} dispatch={dispatch} />
+      </details>
       <details className="fix">
         <summary>区間を直す(分ける・つなげる・始まりを動かす)</summary>
         <SegmentTools project={project} index={index} dispatch={dispatch} />
