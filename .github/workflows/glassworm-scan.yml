@@ -16,7 +16,7 @@ jobs:
       - name: Scan for invisible Unicode
         run: |
           # Variation Selectorが10文字以上連続している箇所を探す
-          if rg -nP '[\x{FE00}-\x{FE0F}\x{E0100}-\x{E01EF}]{10,}' . ; then
+          if rg -nP --hidden -g '!.git' '[\x{FE00}-\x{FE0F}\x{E0100}-\x{E01EF}]{10,}' . ; then
             echo "::error::GlassWorm-style invisible Unicode detected"
             exit 1
           fi
