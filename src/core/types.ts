@@ -54,7 +54,13 @@ export interface Segment {
   chosen: ChordName | null;
   /** ユーザーが手で直した区間。解析し直しても残す */
   edited: boolean;
+  /** あとから差し込んだ空白。コードを選ぶと、ふつうの区間と同じように鳴る */
+  blank?: boolean;
+  /** 追加で読み込んだ MIDI で、新しく入ったか変わった区間 */
+  isNew?: boolean;
 }
+/** コードの決まっていない空白か */
+export const isBlank = (s: Pick<Segment, 'blank' | 'chosen'>): boolean => !!s.blank && !s.chosen;
 
 export type GuitarStyle = 'acoustic' | 'electric';
 export type Technique = 'chord' | 'power' | 'octave';

@@ -50,12 +50,17 @@ describe('画面の状態', () => {
 describe('保存', () => {
   const project = run({ type: 'style', patch: { technique: 'power' } }).project!;
   it('往復で同じ内容に戻る', () => expect(decode(encode(project))).toEqual(project));
-  it('壊れた内容や、古い版は読み込まない', () => {
+  it('壊れた内容や、知らない版は読み込まない', () => {
     const text = encode(project);
-    for (const bad of ['', '{', 'null', '{"version":1}', text.slice(0, -20), text.replace('"version":1', '"version":0'), text.replace('"quality":"maj"', '"quality":"zzz"')]) {
+    for (const bad of ['', '{', 'null', '{"version":1}', text.slice(0, -20), text.replace('"version":2', '"version":0'), text.replace('"quality":"maj"', '"quality":"zzz"')]) {
       expect(decode(bad)).toBeNull();
     }
   });
+});
+
+it('ストラムがなかったころの保存内容も開ける', () => {
+  const { strums, strumRanges, strumOutput, ...old } = run().project!;
+  expect(decode(JSON.stringify({ version: 1, project: old }))).toEqual({ ...old, strums, strumRanges, strumOutput });
 });
 
 it('試聴の弦の音は、正しい高さで鳴る', () => {
