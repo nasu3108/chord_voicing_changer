@@ -1,0 +1,23 @@
+name: GlassWorm Scan
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ripgrep
+        run: sudo apt-get update && sudo apt-get install -y ripgrep
+
+      - name: Scan for invisible Unicode
+        run: |
+          # Variation Selectorが10文字以上連続している箇所を探す
+          if rg -nP '[\x{FE00}-\x{FE0F}\x{E0100}-\x{E01EF}]{10,}' . ; then
+            echo "::error::GlassWorm-style invisible Unicode detected"
+            exit 1
+          fi
+          echo "No suspicious Unicode found"
